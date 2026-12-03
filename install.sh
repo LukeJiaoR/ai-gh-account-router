@@ -1,6 +1,37 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+router_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+receipt_dir="$HOME/.config/ai-gh/installed"
+
+binary_digest() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum < "$1" | awk '{print $1}'
+  else
+    shasum -a 256 < "$1" | awk '{print $1}'
+  fi
+}
+
+owns_binary() {
+  local name="$1" target="$HOME/.local/bin/$1" digest expected
+  [ -f "$target" ] && [ ! -L "$target" ] || return 1
+  [ -f "$receipt_dir/$name.sha256" ] || return 1
+  IFS= read -r expected < "$receipt_dir/$name.sha256" || return 1
+  digest="$(binary_digest "$target")" || return 1
+  [[ "$digest" == "$expected" ]]
+}
+
+# Uninstall shares the ownership check without invoking the installation steps.
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return; fi
+
+for name in gh ai-gh-init; do
+  target="$HOME/.local/bin/$name"
+  if [[ -e "$target" || -L "$target" ]] && ! owns_binary "$name"; then
+    echo "Install stopped: existing $target is unrecognized or modified. Move it aside to continue." >&2
+    exit 1
+  fi
+done
+
 mkdir -p "$HOME/.local/bin" "$HOME/.config/ai-gh"
 
 find_real_gh() {
@@ -8,7 +39,7 @@ find_real_gh() {
     local saved
     saved="$(cat "$HOME/.config/ai-gh/real-gh-path")"
 
-    if [ -x "$saved" ] && [ "$saved" != "$HOME/.local/bin/gh" ]; then
+    if [[ -f "$saved" && -x "$saved" && ! "$saved" -ef "$HOME/.local/bin/gh" ]]; then
       printf "%s\n" "$saved"
       return 0
     fi
@@ -31,7 +62,7 @@ find_real_gh() {
         ;;
     esac
 
-    if [ -x "$candidate" ]; then
+    if [[ -f "$candidate" && -x "$candidate" && ! "$candidate" -ef "$HOME/.local/bin/gh" ]]; then
       printf "%s\n" "$candidate"
       return 0
     fi
@@ -40,7 +71,7 @@ find_real_gh() {
   return 1
 }
 
-skill_source="agent-instructions/SKILL.md"
+skill_source="$router_root/agent-instructions/SKILL.md"
 installed_skill_dirs=""
 skipped_skill_dirs=""
 
@@ -293,12 +324,16 @@ fi
 
 printf "%s\n" "$real_gh" > "$HOME/.config/ai-gh/real-gh-path"
 
-install -m 0755 bin/gh "$HOME/.local/bin/gh"
-install -m 0755 bin/ai-gh-init "$HOME/.local/bin/ai-gh-init"
+mkdir -p "$receipt_dir"
+for name in gh ai-gh-init; do
+  digest="$(binary_digest "$router_root/bin/$name")"
+  install -m 0755 "$router_root/bin/$name" "$HOME/.local/bin/$name"
+  printf '%s\n' "$digest" > "$receipt_dir/$name.sha256"
+done
 
 configure_skill_install
 
-if ! printf "%s" "$PATH" | grep -q "$HOME/.local/bin"; then
+if [[ ":$PATH:" != *":$HOME/.local/bin:"* ]] && ! grep -Fxq 'export PATH="$HOME/.local/bin:$PATH"' "$HOME/.zshrc" 2>/dev/null; then
   echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.zshrc"
   echo "Added ~/.local/bin to ~/.zshrc"
 fi
@@ -308,6 +343,12 @@ echo "Installed ai-gh-account-router."
 echo "Real gh:  $real_gh"
 echo "Wrapper:  $HOME/.local/bin/gh"
 echo "Init:     $HOME/.local/bin/ai-gh-init"
+
+resolved="$(command -v gh || true)"
+if [[ ! "$resolved" -ef "$HOME/.local/bin/gh" ]]; then
+  echo "PATH warning: gh resolves to ${resolved:-no executable} in this shell." >&2
+  echo 'Put the wrapper first: export PATH="$HOME/.local/bin:$PATH"; hash -r' >&2
+fi
 
 if [ -n "$installed_skill_dirs" ]; then
   echo "Skills installed:${installed_skill_dirs}"

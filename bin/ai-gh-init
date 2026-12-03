@@ -57,13 +57,34 @@ fi
 
 root="$(git rev-parse --show-toplevel)"
 
-printf "%s\n" "$user" > "$root/.ai-gh-account"
+cd "$root"
+tag="$root/.ai-gh-account"
 
-mkdir -p "$root/.git/info"
+if [ -L "$tag" ] || { [ -e "$tag" ] && [ ! -f "$tag" ]; }; then
+  echo "ai-gh-init: refusing non-regular account tag: $tag" >&2
+  exit 2
+fi
+tracked="$(git ls-files -- .ai-gh-account)"
+if [ -n "$tracked" ]; then
+  echo "ai-gh-init: refusing tracked account tag: $tag" >&2
+  exit 2
+fi
 
-grep -qxF ".ai-gh-account" "$root/.git/info/exclude" 2>/dev/null \
-  || printf "\n.ai-gh-account\n" >> "$root/.git/info/exclude"
+exclude="$(git rev-parse --git-path info/exclude)"
+mkdir -p "$(dirname "$exclude")"
+if ! grep -qxF '.ai-gh-account' "$exclude" 2>/dev/null; then
+  printf '\n.ai-gh-account\n' >> "$exclude"
+fi
+if ! git check-ignore -q -- .ai-gh-account; then
+  echo "ai-gh-init: cannot ignore $tag using $exclude" >&2
+  exit 2
+fi
+
+temp_tag="$(mktemp "$root/.ai-gh-account.tmp.XXXXXXXX")"
+trap 'rm -f "$temp_tag"' EXIT
+printf '%s\n' "$user" > "$temp_tag"
+mv -f "$temp_tag" "$tag"
 
 echo "Initialized AI GitHub account tag: $user"
-echo "File: $root/.ai-gh-account"
-echo "Ignored locally via: $root/.git/info/exclude"
+echo "File: $tag"
+echo "Ignored locally via: $exclude"

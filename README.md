@@ -29,7 +29,7 @@ Example:
 LukeJiaoR
 ```
 
-The tag file is ignored through `.git/info/exclude`, so it does not pollute the repository and never gets committed.
+`ai-gh-init` adds the tag to Git's local `info/exclude`, including in linked worktrees. Each worktree can have its own account. The router rejects tracked tags and symbolic links.
 
 ---
 
@@ -52,6 +52,8 @@ gh auth token --user <account>
 Then it executes the real `gh` with `GH_TOKEN` set only for that command.
 
 If the tag is missing, or the command is global/non-routed, it falls back to normal `gh` behavior.
+
+For routed commands, a Git error during repository detection stops execution. `gh ai-status` reports the same error so you can diagnose it before retrying.
 
 ---
 
@@ -197,6 +199,8 @@ The original GitHub CLI path is stored at:
 ```text
 ~/.config/ai-gh/real-gh-path
 ```
+
+Installation reports the executable selected by the current `PATH` if it takes precedence over the wrapper. Installation and removal check the contents of existing `gh` and `ai-gh-init` executables and preserve unrecognized or locally modified copies.
 
 ---
 
