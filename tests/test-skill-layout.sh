@@ -13,11 +13,6 @@ fi
 
 cmp "$portable_skill" "$bundled_skill"
 
-grep -q 'target_dir="$root/'"$skill_name"'"' "$repo_root/install.sh"
-grep -q 'legacy_target_dir="$root/github-ai-account"' "$repo_root/install.sh"
-grep -q 'github-account-router/SKILL.md' "$repo_root/uninstall.sh"
-grep -q 'github-ai-account/SKILL.md' "$repo_root/uninstall.sh"
-
 for template in AGENTS.md CLAUDE.md CODEX.md CURSOR.md OPENCLAW.md; do
   template_path="$repo_root/agent-instructions/$template"
   grep -qi 'execution approval' "$template_path"

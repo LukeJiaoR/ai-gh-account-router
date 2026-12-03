@@ -12,21 +12,28 @@ binary_digest() {
   fi
 }
 
-owns_binary() {
-  local name="$1" target="$HOME/.local/bin/$1" digest expected
+owns_file() {
+  local target="$1" receipt="$2" digest expected
   [ -f "$target" ] && [ ! -L "$target" ] || return 1
-  [ -f "$receipt_dir/$name.sha256" ] || return 1
-  IFS= read -r expected < "$receipt_dir/$name.sha256" || return 1
+  [[ -f "$receipt" && ! -L "$receipt" ]] || return 1
+  IFS= read -r expected < "$receipt" || return 1
   digest="$(binary_digest "$target")" || return 1
   [[ "$digest" == "$expected" ]]
 }
 
-# Uninstall shares the ownership check without invoking the installation steps.
+skill_candidates=(
+  "generic|Generic agent skills|$HOME/.agent-skills"
+  "codex|Codex|$HOME/.codex/skills"
+  "claude|Claude|$HOME/.claude/skills"
+  "agy|AGY|$HOME/.agy/skills"
+)
+
+# Uninstall shares the ownership check and skill roots without installing anything.
 if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return; fi
 
 for name in gh ai-gh-init; do
   target="$HOME/.local/bin/$name"
-  if [[ -e "$target" || -L "$target" ]] && ! owns_binary "$name"; then
+  if [[ -e "$target" || -L "$target" ]] && ! owns_file "$target" "$receipt_dir/$name.sha256"; then
     echo "Install stopped: existing $target is unrecognized or modified. Move it aside to continue." >&2
     exit 1
   fi
@@ -75,13 +82,6 @@ skill_source="$router_root/agent-instructions/SKILL.md"
 installed_skill_dirs=""
 skipped_skill_dirs=""
 
-skill_candidates=(
-  "generic|Generic agent skills|$HOME/.agent-skills"
-  "codex|Codex|$HOME/.codex/skills"
-  "claude|Claude|$HOME/.claude/skills"
-  "agy|AGY|$HOME/.agy/skills"
-)
-
 skill_root_for_id() {
   local requested="$1"
   local item id label root
@@ -119,18 +119,26 @@ append_installed_skill() {
 }
 
 install_skill_to_root() {
-  local root="$1"
+  local id="$1" root="$2"
   local target_dir="$root/github-account-router"
-  local legacy_target_dir="$root/github-ai-account"
+  local target="$target_dir/SKILL.md" receipt="$receipt_dir/skill-$id.sha256"
+  local legacy="$root/github-ai-account/SKILL.md" digest
+
+  if [[ -L "$target_dir" ]] || { [[ -e "$target" || -L "$target" ]] && ! owns_file "$target" "$receipt"; }; then
+    echo "Preserved: $target is unrecognized or modified. Skill install skipped." >&2
+    return 0
+  fi
 
   mkdir -p "$target_dir"
-  install -m 0644 "$skill_source" "$target_dir/SKILL.md"
+  digest="$(binary_digest "$skill_source")"
+  install -m 0644 "$skill_source" "$target"
+  printf '%s\n' "$digest" > "$receipt"
 
-  # Prevent duplicate discovery after upgrading from the former skill name.
-  rm -f "$legacy_target_dir/SKILL.md"
-  rmdir "$legacy_target_dir" 2>/dev/null || true
+  if [[ -e "$legacy" || -L "$legacy" ]]; then
+    echo "Preserved legacy skill: $legacy. Review it before removing it manually." >&2
+  fi
 
-  append_installed_skill "$target_dir/SKILL.md"
+  append_installed_skill "$target"
 }
 
 install_skill_id() {
@@ -143,7 +151,7 @@ install_skill_id() {
     return 2
   fi
 
-  install_skill_to_root "$root"
+  install_skill_to_root "$id" "$root"
 }
 
 install_existing_skill_roots() {
@@ -152,7 +160,7 @@ install_existing_skill_roots() {
   for item in "${skill_candidates[@]}"; do
     IFS='|' read -r id label root <<< "$item"
     if [ -d "$root" ]; then
-      install_skill_to_root "$root"
+      install_skill_to_root "$id" "$root"
       count=$((count + 1))
     else
       skipped_skill_dirs="${skipped_skill_dirs}
@@ -168,7 +176,7 @@ install_all_skill_roots() {
 
   for item in "${skill_candidates[@]}"; do
     IFS='|' read -r id label root <<< "$item"
-    install_skill_to_root "$root"
+    install_skill_to_root "$id" "$root"
   done
 }
 
