@@ -22,7 +22,7 @@ The file contains only a GitHub login, for example:
 work-account
 ```
 
-`ai-gh-init` adds the file to `.git/info/exclude`, so the selection remains local to the current clone.
+`ai-gh-init` adds the file to Git's local `info/exclude`, including in linked worktrees. Each worktree can select its own account. Tracked tags and symbolic links are rejected.
 
 ## How it works
 
@@ -33,7 +33,7 @@ After installation, the shell resolves `gh` to the wrapper in `~/.local/bin`. Fo
 3. Sets `GH_TOKEN` only for the current command.
 4. Runs the original `gh` executable.
 
-If there is no tag, or the command is not routed, normal GitHub CLI behavior is preserved. Empty or invalid tags fail closed.
+If there is no tag, or the command is not routed, normal GitHub CLI behavior is preserved. Empty or invalid tags fail closed. If Git cannot determine the working tree for a routed command, the wrapper stops instead of falling back to the active account. Use `gh ai-status` to see the Git error.
 
 ## Command routing
 
@@ -91,7 +91,9 @@ which gh
 type -a gh
 ```
 
-The original GitHub CLI path is recorded in `~/.config/ai-gh/real-gh-path`.
+The original GitHub CLI path is recorded in `~/.config/ai-gh/real-gh-path`. The installer warns if another executable takes precedence on the current `PATH`.
+
+When upgrading an older installation without ownership records, verify the paths shown by the installer and move the old wrapper and setup command aside before rerunning it. The installer will not overwrite unrecognized or locally modified copies.
 
 ### Agent instructions
 
@@ -106,7 +108,7 @@ AI_GH_INSTALL_SKILLS=all ./install.sh
 AI_GH_INSTALL_SKILLS=codex,claude,agy ./install.sh
 ```
 
-When stdin is not interactive and the variable is unset, `existing` mode is used. Missing agent directories are created only when explicitly selected.
+When stdin is not interactive and the variable is unset, `existing` mode is used. Missing agent directories are created only when explicitly selected. Existing skills with local edits or no installation record are kept as-is, including copies under the legacy skill name.
 
 Portable instruction templates are available in `agent-instructions/` for tools that cannot discover skills automatically.
 
@@ -172,7 +174,7 @@ gh repo sync --source upstream-owner/upstream-repo --branch main
 
 - Tokens are never written to the repository.
 - The local tag contains only an account login.
-- The tag is excluded through `.git/info/exclude`.
+- The tag is excluded through Git's local `info/exclude`.
 - Only a narrow allowlist of commands is routed.
 - `GH_TOKEN` is scoped to one command invocation.
 - Invalid and empty account tags fail closed.
@@ -196,7 +198,7 @@ GH_AI_BYPASS=1 gh auth status
 hash -r
 ```
 
-The uninstaller removes the wrapper, `ai-gh-init`, and installed copies of the bundled agent skill. It does not remove the original GitHub CLI or sign out any account.
+The uninstaller removes only the wrapper, `ai-gh-init`, and bundled skill copies that match their installation records. It leaves modified, manually installed, and legacy skill copies in place. It does not remove the original GitHub CLI or sign out any account.
 
 ## License
 

@@ -125,4 +125,35 @@ assert_equals "real-gh:pr list" "$stdout" "external-style command delegation"
 assert_equals "" "$stderr" "external-style command stderr"
 assert_equals $'call <auth> <token> <--user> <test-user>\ncall <pr> <list>\nenv <GH_TOKEN=test-token> <GH_PROMPT_DISABLED=1>' "$(cat "$calls_file")" "routed call sequence and environment"
 
+for args in 'pr list' 'ai-status'; do
+  read -r -a words <<< "$args"
+  : > "$calls_file"
+  run_wrapper env -u CODEX_SANDBOX -u GIT_CONFIG_KEY_0 GIT_CONFIG_COUNT=1 LC_ALL=C "$wrapper" "${words[@]}"
+  assert_equals 128 "$command_status" "invalid Git config"
+  assert_contains "$stderr" 'GIT_CONFIG_KEY_0' "Git diagnostic"
+  assert_real_gh_not_called
+done
+
+# Uninitialized repositories and ordinary directories retain passthrough.
+mkdir "$test_root/repo/untagged"
+git -C "$test_root/repo/untagged" init -q
+for directory in "$test_root/repo/untagged" "$test_root/home"; do
+  : > "$calls_file"
+  run_wrapper env -u CODEX_SANDBOX GIT_CEILING_DIRECTORIES="$test_root" bash -c 'cd "$1" && exec "$2" pr list' _ "$directory" "$wrapper"
+  assert_equals 0 "$command_status" "passthrough status"
+  assert_equals 'call <pr> <list>' "$(head -n 1 "$calls_file")" "passthrough without token lookup"
+done
+
+git -C "$test_root/repo" add -f .ai-gh-account
+for kind in tracked symlink; do
+  if [ "$kind" = symlink ]; then
+    git -C "$test_root/repo" rm -qf .ai-gh-account
+    ln -s nowhere "$test_root/repo/.ai-gh-account"
+  fi
+  : > "$calls_file"
+  run_wrapper env -u CODEX_SANDBOX "$wrapper" pr list
+  assert_equals 2 "$command_status" "$kind tag rejected"
+  assert_real_gh_not_called
+done
+
 echo "sandbox fast-fail checks passed"

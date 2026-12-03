@@ -22,7 +22,7 @@ GitHub CLI 可以为同一主机保存多个账号，但命令通常使用一个
 work-account
 ```
 
-`ai-gh-init` 会将该文件加入 `.git/info/exclude`，因此账号选择只对当前克隆有效。
+`ai-gh-init` 会把标签加入 Git 本地的 `info/exclude`，也支持关联 worktree。每个 worktree 可选不同账号；已被 Git 跟踪的标签和符号链接会被拒绝。
 
 ## 工作原理
 
@@ -33,7 +33,7 @@ work-account
 3. 仅为当前命令设置 `GH_TOKEN`。
 4. 执行原始的 `gh` 程序。
 
-如果标签不存在，或者命令不在路由范围内，则保持 GitHub CLI 的默认行为。空标签或无效标签会直接报错，不会回退到其他账号。
+如果标签不存在，或者命令不在路由范围内，则保持 GitHub CLI 的默认行为。空标签或无效标签会直接报错。对于需要路由的命令，如果 Git 无法判断工作树，包装器会停止，不会退回全局活动账号。可用 `gh ai-status` 查看 Git 报错。
 
 ## 命令路由范围
 
@@ -91,7 +91,9 @@ which gh
 type -a gh
 ```
 
-原始 GitHub CLI 的路径会记录在 `~/.config/ai-gh/real-gh-path`。
+原始 GitHub CLI 的路径会记录在 `~/.config/ai-gh/real-gh-path`。如果当前 `PATH` 优先使用其他程序，安装器会提示。
+
+从没有安装记录的旧版升级时，先核对安装器提示的路径，把旧包装器和初始化命令移到别处，再重新运行安装。安装器不会覆盖无法识别或本地修改过的文件。
 
 ### Agent 指令
 
@@ -106,7 +108,7 @@ AI_GH_INSTALL_SKILLS=all ./install.sh
 AI_GH_INSTALL_SKILLS=codex,claude,agy ./install.sh
 ```
 
-当标准输入不是交互终端且变量未设置时，安装器使用 `existing` 模式。只有明确选择后，安装器才会创建缺失的 Agent 目录。
+当标准输入不是交互终端且变量未设置时，安装器使用 `existing` 模式。只有明确选择后，安装器才会创建缺失的 Agent 目录。改过或没有安装记录的 Skill 会保留原样，包括仍使用旧名称的副本。
 
 对于无法自动发现技能的工具，`agent-instructions/` 中提供了可移植的指令模板。
 
@@ -172,7 +174,7 @@ gh repo sync --source upstream-owner/upstream-repo --branch main
 
 - 令牌不会写入仓库。
 - 本地标签只包含账号登录名。
-- 标签通过 `.git/info/exclude` 排除。
+- 标签通过 Git 本地的 `info/exclude` 排除。
 - 只有白名单中的少量命令会被路由。
 - `GH_TOKEN` 仅对单次命令调用生效。
 - 空标签和无效标签会直接报错。
@@ -196,7 +198,7 @@ GH_AI_BYPASS=1 gh auth status
 hash -r
 ```
 
-卸载器会移除包装器、`ai-gh-init` 和已安装的内置 Agent 技能副本。它不会删除原始 GitHub CLI，也不会退出任何账号。
+卸载器只移除与安装记录一致的包装器、`ai-gh-init` 和内置 Skill 副本。改过的、手动安装的和旧版 Skill 会保留下来。它不会删除原始 GitHub CLI，也不会退出任何账号。
 
 ## 许可证
 

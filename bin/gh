@@ -49,34 +49,12 @@ if [ "${GH_AI_BYPASS:-}" = "1" ]; then
   exec "$GH_REAL" "$@"
 fi
 
-# Local diagnostic command.
-if [ "$cmd" = "ai-account" ] || [ "$cmd" = "ai-status" ]; then
-  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    root="$(git rev-parse --show-toplevel)"
-    account_file="$root/.ai-gh-account"
-
-    echo "repo: $root"
-
-    if [ -f "$account_file" ]; then
-      echo "tag:  $(cat "$account_file" | tr -d '[:space:]')"
-      echo "file: $account_file"
-    else
-      echo "tag:  missing"
-      echo "file: $account_file"
-    fi
-  else
-    echo "repo: not inside git repo"
-    echo "tag:  unavailable"
-  fi
-
-  echo "real: $GH_REAL"
-  exit 0
-fi
-
 # Narrow allowlist. Only these repo-oriented commands use .ai-gh-account.
 # Most `gh repo ...` commands are global/bootstrap operations and bypass routing.
 # `gh repo sync` is intentionally allowed as a safer `gh`-native sync option.
 case "$cmd" in
+  ai-account|ai-status)
+    ;;
   pr|issue|run|workflow|release|project|api|secret|variable|label)
     ;;
   repo)
@@ -89,16 +67,46 @@ case "$cmd" in
     ;;
 esac
 
-# Outside git repo: normal gh behavior.
-if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+# Git uses the same exit code for failed discovery and configuration errors.
+# Recognize only its ordinary C-locale discovery messages as outside a repo.
+if probe="$(LC_ALL=C git rev-parse --is-inside-work-tree 2>&1)"; then
+  case "$probe" in
+    true) ;;
+    false) echo 'gh wrapper: Git repository has no working tree here' >&2; exit 2 ;;
+    *) printf 'gh wrapper: unexpected Git response: %s\n' "$probe" >&2; exit 2 ;;
+  esac
+else
+  status=$?
+  case "$probe" in
+    'fatal: not a git repository (or any of the parent directories): .git'|\
+    'fatal: not a git repository (or any parent up to mount point '*$'\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).')
+      probe=outside ;;
+    *) printf '%s\n' "$probe" >&2; exit "$status" ;;
+  esac
+fi
+
+if [ "$probe" = outside ]; then
+  if [ "$local_only" -eq 1 ]; then
+    printf 'repo: not inside git repo\ntag:  unavailable\nreal: %s\n' "$GH_REAL"
+    exit 0
+  fi
   exec "$GH_REAL" "$@"
 fi
 
 root="$(git rev-parse --show-toplevel)"
 account_file="$root/.ai-gh-account"
 
-# No local account tag: normal gh behavior.
+tracked="$(git -C "$root" ls-files --cached -- .ai-gh-account)"
+if [ -n "$tracked" ] || [ -L "$account_file" ] || { [ -e "$account_file" ] && [ ! -f "$account_file" ]; }; then
+  echo "gh wrapper: account tag must be an untracked, regular local file: $account_file" >&2
+  exit 2
+fi
+
 if [ ! -f "$account_file" ]; then
+  if [ "$local_only" -eq 1 ]; then
+    printf 'repo: %s\ntag:  missing\nfile: %s\nreal: %s\n' "$root" "$account_file" "$GH_REAL"
+    exit 0
+  fi
   exec "$GH_REAL" "$@"
 fi
 
@@ -107,6 +115,11 @@ user="$(cat "$account_file" | tr -d '[:space:]')"
 if [ -z "$user" ]; then
   echo "gh wrapper: empty account tag: $account_file" >&2
   exit 2
+fi
+
+if [ "$local_only" -eq 1 ]; then
+  printf 'repo: %s\ntag:  %s\nfile: %s\nreal: %s\n' "$root" "$user" "$account_file" "$GH_REAL"
+  exit 0
 fi
 
 token="$("$GH_REAL" auth token --user "$user" 2>/dev/null || true)"

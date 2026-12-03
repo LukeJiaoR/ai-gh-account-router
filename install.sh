@@ -1,6 +1,44 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+router_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+receipt_dir="$HOME/.config/ai-gh/installed"
+
+binary_digest() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum < "$1" | awk '{print $1}'
+  else
+    shasum -a 256 < "$1" | awk '{print $1}'
+  fi
+}
+
+owns_file() {
+  local target="$1" receipt="$2" digest expected
+  [ -f "$target" ] && [ ! -L "$target" ] || return 1
+  [[ -f "$receipt" && ! -L "$receipt" ]] || return 1
+  IFS= read -r expected < "$receipt" || return 1
+  digest="$(binary_digest "$target")" || return 1
+  [[ "$digest" == "$expected" ]]
+}
+
+skill_candidates=(
+  "generic|Generic agent skills|$HOME/.agent-skills"
+  "codex|Codex|$HOME/.codex/skills"
+  "claude|Claude|$HOME/.claude/skills"
+  "agy|AGY|$HOME/.agy/skills"
+)
+
+# Uninstall shares the ownership check and skill roots without installing anything.
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return; fi
+
+for name in gh ai-gh-init; do
+  target="$HOME/.local/bin/$name"
+  if [[ -e "$target" || -L "$target" ]] && ! owns_file "$target" "$receipt_dir/$name.sha256"; then
+    echo "Install stopped: existing $target is unrecognized or modified. Move it aside to continue." >&2
+    exit 1
+  fi
+done
+
 mkdir -p "$HOME/.local/bin" "$HOME/.config/ai-gh"
 
 find_real_gh() {
@@ -8,7 +46,7 @@ find_real_gh() {
     local saved
     saved="$(cat "$HOME/.config/ai-gh/real-gh-path")"
 
-    if [ -x "$saved" ] && [ "$saved" != "$HOME/.local/bin/gh" ]; then
+    if [[ -f "$saved" && -x "$saved" && ! "$saved" -ef "$HOME/.local/bin/gh" ]]; then
       printf "%s\n" "$saved"
       return 0
     fi
@@ -31,7 +69,7 @@ find_real_gh() {
         ;;
     esac
 
-    if [ -x "$candidate" ]; then
+    if [[ -f "$candidate" && -x "$candidate" && ! "$candidate" -ef "$HOME/.local/bin/gh" ]]; then
       printf "%s\n" "$candidate"
       return 0
     fi
@@ -40,16 +78,9 @@ find_real_gh() {
   return 1
 }
 
-skill_source="agent-instructions/SKILL.md"
+skill_source="$router_root/agent-instructions/SKILL.md"
 installed_skill_dirs=""
 skipped_skill_dirs=""
-
-skill_candidates=(
-  "generic|Generic agent skills|$HOME/.agent-skills"
-  "codex|Codex|$HOME/.codex/skills"
-  "claude|Claude|$HOME/.claude/skills"
-  "agy|AGY|$HOME/.agy/skills"
-)
 
 skill_root_for_id() {
   local requested="$1"
@@ -88,18 +119,26 @@ append_installed_skill() {
 }
 
 install_skill_to_root() {
-  local root="$1"
+  local id="$1" root="$2"
   local target_dir="$root/github-account-router"
-  local legacy_target_dir="$root/github-ai-account"
+  local target="$target_dir/SKILL.md" receipt="$receipt_dir/skill-$id.sha256"
+  local legacy="$root/github-ai-account/SKILL.md" digest
+
+  if [[ -L "$target_dir" ]] || { [[ -e "$target" || -L "$target" ]] && ! owns_file "$target" "$receipt"; }; then
+    echo "Preserved: $target is unrecognized or modified. Skill install skipped." >&2
+    return 0
+  fi
 
   mkdir -p "$target_dir"
-  install -m 0644 "$skill_source" "$target_dir/SKILL.md"
+  digest="$(binary_digest "$skill_source")"
+  install -m 0644 "$skill_source" "$target"
+  printf '%s\n' "$digest" > "$receipt"
 
-  # Prevent duplicate discovery after upgrading from the former skill name.
-  rm -f "$legacy_target_dir/SKILL.md"
-  rmdir "$legacy_target_dir" 2>/dev/null || true
+  if [[ -e "$legacy" || -L "$legacy" ]]; then
+    echo "Preserved legacy skill: $legacy. Review it before removing it manually." >&2
+  fi
 
-  append_installed_skill "$target_dir/SKILL.md"
+  append_installed_skill "$target"
 }
 
 install_skill_id() {
@@ -112,7 +151,7 @@ install_skill_id() {
     return 2
   fi
 
-  install_skill_to_root "$root"
+  install_skill_to_root "$id" "$root"
 }
 
 install_existing_skill_roots() {
@@ -121,7 +160,7 @@ install_existing_skill_roots() {
   for item in "${skill_candidates[@]}"; do
     IFS='|' read -r id label root <<< "$item"
     if [ -d "$root" ]; then
-      install_skill_to_root "$root"
+      install_skill_to_root "$id" "$root"
       count=$((count + 1))
     else
       skipped_skill_dirs="${skipped_skill_dirs}
@@ -137,7 +176,7 @@ install_all_skill_roots() {
 
   for item in "${skill_candidates[@]}"; do
     IFS='|' read -r id label root <<< "$item"
-    install_skill_to_root "$root"
+    install_skill_to_root "$id" "$root"
   done
 }
 
@@ -293,12 +332,16 @@ fi
 
 printf "%s\n" "$real_gh" > "$HOME/.config/ai-gh/real-gh-path"
 
-install -m 0755 bin/gh "$HOME/.local/bin/gh"
-install -m 0755 bin/ai-gh-init "$HOME/.local/bin/ai-gh-init"
+mkdir -p "$receipt_dir"
+for name in gh ai-gh-init; do
+  digest="$(binary_digest "$router_root/bin/$name")"
+  install -m 0755 "$router_root/bin/$name" "$HOME/.local/bin/$name"
+  printf '%s\n' "$digest" > "$receipt_dir/$name.sha256"
+done
 
 configure_skill_install
 
-if ! printf "%s" "$PATH" | grep -q "$HOME/.local/bin"; then
+if [[ ":$PATH:" != *":$HOME/.local/bin:"* ]] && ! grep -Fxq 'export PATH="$HOME/.local/bin:$PATH"' "$HOME/.zshrc" 2>/dev/null; then
   echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.zshrc"
   echo "Added ~/.local/bin to ~/.zshrc"
 fi
@@ -308,6 +351,12 @@ echo "Installed ai-gh-account-router."
 echo "Real gh:  $real_gh"
 echo "Wrapper:  $HOME/.local/bin/gh"
 echo "Init:     $HOME/.local/bin/ai-gh-init"
+
+resolved="$(command -v gh || true)"
+if [[ ! "$resolved" -ef "$HOME/.local/bin/gh" ]]; then
+  echo "PATH warning: gh resolves to ${resolved:-no executable} in this shell." >&2
+  echo 'Put the wrapper first: export PATH="$HOME/.local/bin:$PATH"; hash -r' >&2
+fi
 
 if [ -n "$installed_skill_dirs" ]; then
   echo "Skills installed:${installed_skill_dirs}"
